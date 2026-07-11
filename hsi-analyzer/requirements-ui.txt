@@ -1,9 +1,0 @@
-# Dependencies for the browser dashboard (app.py).
-# Install everything (core pipeline + UI) in one go with:
-#     pip install -r requirements-ui.txt
-#
-# This pulls in the core requirements too, so you don't need to install both.
-
--r requirements.txt
-
-streamlit>=1.30        # validated: 1.59.1  — browser UI (bundles altair + pandas)
