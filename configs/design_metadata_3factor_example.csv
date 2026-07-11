@@ -1,0 +1,9 @@
+filename,Water,Fertilizer,Light
+Plant_A,Low,Low,Shade
+Plant_B,Low,Low,Sun
+Plant_C,Low,High,Shade
+Plant_D,Low,High,Sun
+Plant_E,High,Low,Shade
+Plant_F,High,Low,Sun
+Plant_G,High,High,Shade
+Plant_H,High,High,Sun

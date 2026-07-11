@@ -1,0 +1,55 @@
+band_windows:
+  NIR:
+  - 795.0
+  - 805.0
+  Red:
+  - 670.0
+  - 680.0
+  Green:
+  - 545.0
+  - 555.0
+  RedEdge:
+  - 715.0
+  - 725.0
+segmentation:
+  ndvi_threshold: 0.25
+  nir_brightness_thresh: 0.15
+  green_dominance_ratio: 1.1
+  min_plant_area_px: 500
+  morph_kernel_size: 5
+  max_area_fraction: 0.95
+smoothing:
+  method: savgol
+  savgol_window: 15
+  savgol_polyorder: 2
+  moving_average_window: 11
+calibration:
+  white_percentile: 99.9
+  fallback_percentile: 99.0
+  fallback_max_samples: 1000000
+processing:
+  tile_size: 256
+  working_dtype: float32
+visualization:
+  dpi: 200
+  master_dpi: 300
+  max_legend_entries: 20
+  pseudo_rgb:
+    red_nm: 650.0
+    green_nm: 550.0
+    blue_nm: 450.0
+reporting:
+  weight_ndvi: 0.35
+  weight_gndvi: 0.25
+  weight_gdvi: 0.2
+  weight_red_edge: 0.2
+  gdvi_normaliser: 0.6
+factorial:
+  join_key: filename
+  factor_columns: []
+  traits: []
+  filename_pattern: null
+  dashboard_filename: HSI_Factorial_Dashboard.xlsx
+  table_style: Table Style Medium 9
+  chart_trait: null
+capture_dir_token: capture
