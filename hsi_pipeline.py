@@ -18,10 +18,6 @@ Design goals
 * **Robust** – structured logging, typed functions, and per-plant isolation so a
   single corrupt capture never aborts the batch.
 
-The tool is deliberately kept in one file for portability; the section banners
-map one-to-one onto the modular package layout described in the README
-(``config.py`` / ``io.py`` / ``analysis.py`` / ``reporting.py`` / ``cli.py``).
-
 Example
 -------
     python hsi_pipeline.py --input ./data --output ./results

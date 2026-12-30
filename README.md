@@ -1,285 +1,127 @@
 # HSI Analyzer
 
-A robust, portable command-line tool for analysing **Specim IQ hyperspectral
-plant captures**. Point it at a folder of captures, run one command, and get
-back calibrated vegetation indices, per-plant diagnostic figures, a master
-dashboard, a Markdown report, and a multi-sheet Excel workbook.
+Turns Specim IQ hyperspectral scans of plants into vegetation indices. For every scan it calibrates the cube with the dark and white references, finds the plant, averages its spectrum and calculates NDVI, GDVI, GNDVI and red-edge NDVI. The results come as Excel workbooks, CSV files and one diagnostic picture per scan.
 
-> **New to this / never used a terminal?** Start with
-> **[GETTING_STARTED.md](GETTING_STARTED.md)** — a step-by-step guide written for
-> absolute beginners (Windows & Mac). Released under the MIT License.
->
-> **Prefer buttons to commands?** There's a browser-based **point-and-click app**
-> (`app.py`) with folder pickers, dropdowns, a Run button, and interactive charts —
-> no command line, no Excel. Install with `pip install -r requirements-ui.txt`, then
-> run `streamlit run app.py`.
+There are two ways to run it: from the terminal (`hsi_pipeline.py`) or in the browser (`app.py`). If you have never used a terminal, follow [GETTING_STARTED.md](GETTING_STARTED.md) instead of this page.
 
+## Install
 
-The pipeline discovers capture folders, radiometrically calibrates each cube
-against its dark/white references, segments plant tissue, extracts mean canopy
-spectra, and computes NDVI, GDVI, GNDVI, and Red-Edge NDVI — all while
-streaming the cube in spatial tiles so memory stays flat regardless of cube
-size.
+Needs Python 3.10 or newer.
 
----
-
-## Highlights
-
-- **Zero code edits to run.** Every path and parameter is a CLI flag or a YAML
-  value. Clone, install, point at your data, go.
-- **Memory-safe.** Cubes are read in tiles via the `spectral` library's
-  memory-mapped `read_subregion` / `read_bands`. Peak RAM scales with a single
-  tile, not the whole cube. Mean/standard-deviation spectra are accumulated
-  with running sums in float64.
-- **Fails gracefully, per plant.** A missing `.hdr`, a truncated `.raw`, or a
-  stripped wavelength axis fails *that plant only* — the traceback is logged,
-  the plant is written to `failed_plants.csv`, and the batch continues.
-- **Reference-less fallback.** If dark/white references are missing, the tool
-  normalises by a single global scalar (which preserves inter-band ratios and
-  therefore keeps NDVI valid) rather than per-band, and warns you in the log.
-- **Reproducible.** Every run is timestamped, the exact executed script is
-  archived alongside the outputs, and run metadata (config, versions, counts)
-  is written into the workbook.
-- **No proprietary data required to try it.** A synthetic Specim IQ generator
-  is included (`scripts/generate_synthetic_hsi.py`).
-
----
-
-## Repository layout
-
-```
-hsi-analyzer/
-├── hsi_pipeline.py           # The pipeline (single-file, runnable as-is)
-├── requirements.txt          # Pinned, validated dependencies
-├── README.md
-├── configs/
-│   └── config.yaml           # Default configuration (regenerate any time)
-├── scripts/
-│   └── generate_synthetic_hsi.py   # Make test cubes — no real data needed
-├── data/                     # (git-ignored) your input captures live here
-│   └── <PlantID>/capture/    #   ENVI .hdr/.raw + DARKREF_*/WHITEREF_*
-├── results/                  # (git-ignored) timestamped run outputs
-│   └── Run_001_<timestamp>/
-├── tests/                    # room for unit tests
-└── hsi_analyzer/             # room for the split-out package (see below)
+```bash
+git clone https://github.com/waleedsoil/hsi_pipeline.git
+cd hsi_pipeline
+python3 -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
 ```
 
-`data/` and `results/` should be in `.gitignore` — they hold large binaries
-and generated artifacts, not source.
+On Windows, type `python` instead of `python3`.
 
-### Expected input structure
+## Try it without data
 
-Each plant is a folder containing a `capture/` sub-folder with an ENVI cube and
-(optionally) its references:
+The first command writes four made-up plants to `data/`, the second analyses them.
+
+```bash
+python Scripts/generate_synthetic_hsi.py --out ./data --plants 4
+python hsi_pipeline.py --input ./data --output ./results
+```
+
+The log should end with `Run complete: 4/4 processed successfully.` An example of the output is in [`examples/`](examples/).
+
+## Your own scans
+
+Specim IQ folders work as they are:
 
 ```
 data/
   Plant_A/
     capture/
-      Plant_A.hdr            # ENVI header (must list wavelengths)
-      Plant_A.raw            # ENVI cube, shape (lines, samples, bands)
-      DARKREF_Plant_A.hdr    # optional — dark reference
-      DARKREF_Plant_A.raw
-      WHITEREF_Plant_A.hdr   # optional — white reference
-      WHITEREF_Plant_A.raw
+      Plant_A.hdr            must list the wavelengths
+      Plant_A.raw
+      DARKREF_Plant_A.hdr    optional, with its .raw
+      WHITEREF_Plant_A.hdr   optional, with its .raw
 ```
 
-The plant ID is taken from the folder path, so the tool works with any nesting
-depth as long as a `capture` folder sits at the leaf. The `capture` token
-itself is configurable (`capture_dir_token` in the YAML).
+The scan is named after the folder that contains `capture`. If there is no `capture` folder anywhere, the tool looks for `.hdr` files directly inside each scan folder (`data/412/412.hdr`). Don't mix the two layouts in one run: as soon as one `capture` folder exists, scans without one are skipped.
 
-**No `capture` sub-folder?** The tool also handles a flat layout where cubes sit
-directly inside their plant folders (common when captures are exported or
-renamed by hand):
+Record both references if you can. Without them the whole cube is divided by a single number, which does not correct for the lamp or the sensor. The indices change (synthetic Plant_A: NDVI 0.690 with references, 0.658 without), so don't compare calibrated and uncalibrated scans.
 
-```
-data/
-  412/
-    412.hdr
-    412.raw
-    DARKREF_412.hdr   # optional
-    ...
-  413/
-    413.hdr
-    ...
-```
+If a scan can't be read, the run carries on with the others and lists the problem in `failed_plants.csv`.
 
-If no `capture` folder is found anywhere under the input, each folder that
-directly holds a non-reference `.hdr` is treated as its own capture, keyed by
-that folder's name (`412`, `413`, …). You don't have to restructure anything.
+## Treatments
 
----
-
-## Single-file design (and how it maps to a package)
-
-The pipeline ships as one file for painless copying and running, but it is
-written in clearly banded sections that map one-to-one onto a conventional
-package. To grow this into a multi-module project, lift each band into its own
-module under `hsi_analyzer/`:
-
-| Section in `hsi_pipeline.py`         | Would become            | Responsibility                                   |
-|--------------------------------------|-------------------------|--------------------------------------------------|
-| Exceptions + dataclass config + logging | `config.py`          | `PipelineConfig` hierarchy, YAML load/dump        |
-| I/O layer                            | `io.py`                 | capture discovery, cube/reference reads, tiling   |
-| Analysis layer                       | `analysis.py`           | segmentation, streaming spectra, indices          |
-| Reporting layer + Excel builder      | `reporting.py`          | figures, dashboard, Markdown, workbook            |
-| Orchestration + `main()`             | `cli.py`                | `HSIPipeline`, the click entry point              |
-
-The I/O layer never imports the reporting layer, and the analysis functions are
-pure (cube handle in, arrays out), so the split is mechanical.
-
----
-
-## Installation
-
-Python 3.10+ recommended.
-
-```bash
-git clone <your-repo-url>
-cd hsi-analyzer
-python -m venv .venv && source .venv/bin/activate   # optional but recommended
-pip install -r requirements.txt
-```
-
----
-
-## Quick start (with synthetic data)
-
-No hyperspectral data on hand? Generate some:
-
-```bash
-# 4 synthetic plants of increasing vigour under ./data
-python scripts/generate_synthetic_hsi.py --out ./data --plants 4
-
-# Run the pipeline
-python hsi_pipeline.py --input ./data --output ./results
-```
-
-Open the newest `results/Run_*/HSI_Complete_Analysis.xlsx` and the
-`visuals/` folder to see the output.
-
----
-
-## Usage
-
-```bash
-# Basic run
-python hsi_pipeline.py --input ./data --output ./results
-
-# Use a config file, override two parameters inline
-python hsi_pipeline.py -i ./data -o ./out -c configs/config.yaml \
-    --ndvi-threshold 0.3 --tile-size 512
-
-# Write a fresh default config you can edit
-python hsi_pipeline.py --init-config configs/config.yaml
-```
-
-Key flags (`--help` for the full list):
-
-| Flag | Purpose |
-|------|---------|
-| `-i, --input` | Root folder of captures |
-| `-o, --output` | Where run outputs go (default `results`) |
-| `-c, --config` | YAML config; **CLI flags override its values** |
-| `-m, --metadata` | Experiment-design table (CSV/Excel) of factor levels per scan |
-| `--tile-size` | Tile edge in px — the memory/speed dial |
-| `--ndvi-threshold` | Override segmentation NDVI cutoff |
-| `--min-plant-area-px` | Override minimum plant blob size |
-| `--log-level` | `DEBUG`/`INFO`/`WARNING`/`ERROR` |
-| `--init-config` | Dump defaults and exit |
-| `-V, --version` | Print version |
-
-### Configuration precedence
-
-`built-in defaults` → overridden by `--config` YAML → overridden by explicit
-`CLI flags`. So a YAML file sets your project baseline, and one-off flags let
-you experiment without editing it.
-
----
-
-## What a run produces
-
-Inside `results/Run_<n>_<timestamp>/`:
-
-- `HSI_Complete_Analysis.xlsx` — 6 sheets: Executive Summary (with conditional
-  formatting + links to each plant's figure), Scientific Conclusions, Spectral
-  Statistics, Charts & Distributions, Run Metadata, and an Image Interpretation
-  Guide.
-- `HSI_Factorial_Dashboard.xlsx` — tidy long data as an Excel Table + Summary
-  Stats + chart, the engine for your PivotChart dashboard (see below).
-- `Tidy_Long_Data.csv` — the same tidy long-format data as a plain CSV.
-- `Final_Visualizations.png` — the master multi-plant dashboard.
-- `visuals/<PlantID>/<PlantID>_diagnostic_dashboard.png` — a 4-panel diagnostic
-  per plant (pseudo-RGB, mask, mean spectrum, index bars).
-- `Master_Plant_Summary.csv` and per-plant `*_spectral_profile.csv`.
-- `Run_Interpretation_Report.md` — a plain-language write-up.
-- `pipeline_log.txt` — the full run log.
-- `executed_script.py` — the exact code that produced this run.
-- `failed_plants.csv` — only if any capture failed, with the reason.
-
----
-
-## Factorial designs & the interactive Excel dashboard
-
-Every run also produces **`HSI_Factorial_Dashboard.xlsx`** — a tidy, long-format
-data engine designed to drive an Excel PivotChart dashboard. It works for
-2-factorial, 3-factorial, or any N-factor design.
-
-**Give it your design with `-m/--metadata`.** Provide a CSV or Excel table whose
-`filename` column matches each scan id (the plant folder name), plus one column
-per experimental factor:
+To group scans by treatment, make a table with a `filename` column (the scan names) and one column per factor:
 
 ```csv
-filename,Water,Fertilizer,Light
-Plant_A,Low,Low,Shade
-Plant_B,Low,Low,Sun
-...
+filename,Water,Fertilizer
+Plant_A,Low,Low
+Plant_B,Low,High
 ```
 
 ```bash
-python hsi_pipeline.py -i ./data -o ./results -m configs/design_metadata_3factor_example.csv
+python hsi_pipeline.py -i ./data -o ./results -m design.csv
 ```
 
-The factor columns are auto-detected (or pin them with `factorial.factor_columns`
-in the YAML). No metadata file? The dashboard is still built with
-`filename / trait / trait_value`. No `filename` column handy? Set a
-`factorial.filename_pattern` regex with named groups (e.g.
-`(?P<Water>W\d)_(?P<Fert>F\d)`) to pull factors straight out of the scan ids.
+CSV and Excel files both work, with any number of factors. Two examples are in `configs/`. If the treatments are part of the folder names, `factorial.filename_pattern` in the config can read them from there.
 
-The workbook contains:
+## Options
 
-- **`Tidy_Data`** — one row per scan × trait, formatted as an official **Excel
-  Table** (`HSI_Data`) with banded rows and a colour scale. Because it's a
-  Table, appended rows automatically flow into any PivotTable built on it.
-- **`Summary_Stats`** — mean / SD / n / SEM per factor combination and trait, as
-  a second Excel Table, next to a column chart with SD error bars.
-- **`Dashboard_Guide`** — in-workbook steps for adding your PivotChart + slicers.
+| Option | What it does |
+|---|---|
+| `-i`, `--input` | Folder with the scans |
+| `-o`, `--output` | Where to write the results (default `results`) |
+| `-m`, `--metadata` | Treatment table |
+| `-c`, `--config` | Settings file, see `configs/config.yaml` |
+| `--ndvi-threshold` | Lowest NDVI that counts as plant (default 0.25) |
+| `--min-plant-area-px` | Smallest patch that counts as plant (default 500 pixels) |
+| `--tile-size` | Pixels read at a time (default 256); smaller needs less memory |
+| `--init-config` | Write a fresh settings file and stop |
 
-Two sample design files live in `configs/`
-(`design_metadata_2factor_example.csv`, `design_metadata_3factor_example.csv`).
+An option on the command line wins over the settings file.
 
+## Results
 
+Each run gets its own folder, `results/Run_<number>_<date>_<time>/`:
 
-| Index | Formula | Reads on |
-|-------|---------|----------|
-| NDVI | (NIR − Red) / (NIR + Red) | canopy greenness / vigour |
-| GDVI | NIR − Green | biomass proxy |
-| GNDVI | (NIR − Green) / (NIR + Green) | chlorophyll sensitivity |
-| Red-Edge NDVI | (NIR − RedEdge) / (NIR + RedEdge) | stress / senescence |
+| File | Content |
+|---|---|
+| `Master_Plant_Summary.csv` | The four indices for each scan |
+| `Tidy_Long_Data.csv` | The same values, one per row, with treatments; for R or JASP |
+| `HSI_Factorial_Dashboard.xlsx` | The same table, mean, SD and SEM per treatment, a chart, and steps for a pivot chart |
+| `HSI_Complete_Analysis.xlsx` | Report workbook with summary, statistics, charts and run settings |
+| `<scan>_spectral_profile.csv` | Mean spectrum and standard deviation |
+| `visuals/` | Per scan: colour image, plant mask, spectrum and index map |
+| `Final_Visualizations.png` | All scans in one figure |
+| `Run_Interpretation_Report.md` | The results as text |
+| `pipeline_log.txt`, `executed_script.py` | Log and a copy of the code that ran |
 
-Band windows (in nm) are set in the config, and each is resolved to the nearest
-actual band centre in the cube's wavelength axis, so the tool adapts to
-different spectral samplings.
+The report workbook stores your computer's name and the input path. Remove them before you share it.
 
----
+## How the values are calculated
 
-## Notes for contributors
+| Index | Formula |
+|---|---|
+| NDVI | (NIR − Red) / (NIR + Red) |
+| GDVI | NIR − Green |
+| GNDVI | (NIR − Green) / (NIR + Green) |
+| Red-edge NDVI | (NIR − Red edge) / (NIR + Red edge) |
 
-- Third-party imports (`spectral`, `matplotlib`, `openpyxl`, `scipy`, `yaml`)
-  are done lazily inside functions, so `--help` and `--init-config` stay
-  instant and the module imports even if a heavy optional dep is absent.
-- The custom exception hierarchy (`HSIError` → `ConfigError`, `CubeLoadError`,
-  `ReferenceError`, `SegmentationError`) is what enables per-plant isolation;
-  raise the specific type so the orchestrator can log and continue.
-- Segmentation uses `scipy.ndimage` (not OpenCV) to keep installation
-  cross-platform and lightweight.
+The bands are 795–805 nm (NIR), 670–680 nm (red), 545–555 nm (green) and 715–725 nm (red edge). Change them in the config for another sensor.
+
+A pixel counts as plant if it is greener than it is red, bright in the near infrared and above the NDVI threshold. Small patches are then removed. Check the mask in `visuals/` before you trust the numbers, especially with yellow or dry leaves, which can fail the green test.
+
+The workbooks also give a health score from 0 to 100 and labels such as "Moderate Stress". The score is a weighted sum of the four indices. Its weights and limits are defaults, not fitted to measured plant stress. Use it to sort scans, not as a result.
+
+## Browser app
+
+```bash
+pip install -r requirements-ui.txt
+streamlit run app.py
+```
+
+It runs the same analysis with a form for the folders and treatments, and shows the results as filterable charts.
+
+## Licence
+
+[MIT](LICENSE)

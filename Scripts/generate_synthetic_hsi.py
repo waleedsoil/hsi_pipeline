@@ -17,7 +17,7 @@ something meaningful to act on.
 
 Usage
 -----
-    python scripts/generate_synthetic_hsi.py --out ./data --plants 4
+    python Scripts/generate_synthetic_hsi.py --out ./data --plants 4
 """
 from __future__ import annotations
 
